@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eh详情页标签颜色
 // @namespace    com.xioxin.tag-color
-// @version      0.8
+// @version      0.9
 // @description  eh为详情页标签增加颜色
 // @author       xioxin
 // @homepage     https://github.com/EhTagTranslation/UserScripts
@@ -60,7 +60,8 @@ async function saveMyTagData() {
         console.log("reorderTags", e.target.checked);
         GM_setValue("reorderTags", e.target.checked);
     });
-
+    initMyTagSort(box);
+    
     const setMsg = (text) => msg.innerText = text;
     try {
         const tags = [];
@@ -76,6 +77,83 @@ async function saveMyTagData() {
     }
 }
 
+// mytags 页面按权重从高到低排序（由 reorderMyTags 开关控制）
+const MYTAG_SORT_KEY = "reorderMyTags";
+let myTagRowsOriginal = null;
+
+function initMyTagSort(box) {
+    const outer = document.getElementById('usertags_outer');
+    if (!outer) return;
+
+    const sortCheckbox = document.createElement('input');
+    sortCheckbox.type = 'checkbox';
+    sortCheckbox.id = 'reorder_mytags';
+    sortCheckbox.checked = GM_getValue(MYTAG_SORT_KEY, true);
+    const sortLabel = document.createElement('label');
+    const sortSpan = document.createElement('span');
+    sortSpan.textContent = '将 mytags 标签按权重从高到低排序';
+    sortLabel.appendChild(sortCheckbox);
+    sortLabel.appendChild(sortSpan);
+    sortLabel.style.textAlign = 'center';
+    sortLabel.style.cursor = 'pointer';
+    const sortWrap = document.createElement('div');
+    sortWrap.appendChild(sortLabel);
+    box.appendChild(sortWrap);
+
+    sortCheckbox.addEventListener('change', (e) => {
+        console.log("reorderMyTags", e.target.checked);
+        GM_setValue(MYTAG_SORT_KEY, e.target.checked);
+        reorderMyTagRows(e.target.checked);
+    });
+
+    outer.addEventListener('input', (e) => {
+        if (!e.target.matches('input[id^="tagweight_"]')) return;
+        if (!GM_getValue(MYTAG_SORT_KEY, true)) return;
+        reorderMyTagRows(true);
+    });
+
+    reorderMyTagRows(sortCheckbox.checked);
+}
+
+function getMyTagRowWeight(row) {
+    const input = row.querySelector('input[id^="tagweight_"]');
+    if (!input) return 0;
+    const w = parseInt(input.value, 10);
+    if (!isNaN(w)) return w;
+    const def = parseInt(input.placeholder, 10);
+    return isNaN(def) ? 0 : def;
+}
+
+function reorderMyTagRows(enable) {
+    const outer = document.getElementById('usertags_outer');
+    if (!outer) return;
+    const rows = [...outer.children].filter(el =>
+        el.tagName === 'DIV' && /^usertag_\d+$/.test(el.id) && el.id !== 'usertag_0'
+    );
+    if (!rows.length) return;
+    if (!myTagRowsOriginal || myTagRowsOriginal.length !== rows.length ||
+        myTagRowsOriginal.some(r => !outer.contains(r))) {
+        myTagRowsOriginal = rows.slice();
+    }
+
+    const active = document.activeElement;
+    const selStart = active && active.selectionStart;
+    const selEnd = active && active.selectionEnd;
+
+    const ordered = enable
+        ? rows.slice().sort((a, b) => getMyTagRowWeight(b) - getMyTagRowWeight(a))
+        : myTagRowsOriginal.slice();
+
+    const marker = document.createComment('');
+    outer.insertBefore(marker, rows[0]);
+    ordered.forEach(row => outer.insertBefore(row, marker));
+    marker.remove();
+
+    if (active && active !== document.activeElement && document.contains(active)) {
+        active.focus({ preventScroll: true });
+        if (selStart != null && active.setSelectionRange) active.setSelectionRange(selStart, selEnd);
+    }
+}
 
 async function loadMyTagData(tageset) {
     const html = await fetch(`${document.location.origin}/mytags?tagset=${tageset || 1}`, {credentials: "include"}).then(v => v.text());
