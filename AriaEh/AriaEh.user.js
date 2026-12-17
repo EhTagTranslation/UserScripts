@@ -264,17 +264,12 @@ const ONE_CLICK_STYLE = `
     vertical-align: -1.5px;
 }
 
-#gd5 .g2 {
-    position: relative;
-}
 #btList{
-    display: none;
     background: #f00;
-    width: 90%;
-    position: absolute;
+    position: fixed;
     border-radius: 4px;
     border: 1px;
-    z-index: 999;
+    z-index: 9999;
     padding: 8px 0;
     font-size: 12px;
     text-align: left;
@@ -286,23 +281,14 @@ const ONE_CLICK_STYLE = `
     backdrop-filter: saturate(180%) blur(20px);
     font-size: 12px;
     width: max-content;
-    margin-top: 8px;
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+}
+.aria2helper-torrent-pop-list table {
+    max-width: 60vw;
 }
 .nowrap {
     white-space:nowrap;
-}
-#gmid #btList {
-    right: 0;
-    margin-top: 16px;
-}
-.gldown #btList{
-    left: 0;
-}
-.gldown #btList table {
-    max-width: 60vw;
-}
-.btListShow #btList{
-    display: block;
 }
 #btList .bt-item {
     padding: 4px 8px;
@@ -922,27 +908,81 @@ function dateStr(date = new Date()){
     return date.getFullYear()+'年';
 }
 
+let activeTorrentPop = null;
+
 async function torrentsPopDetail(btButtonBox, gid = GID, token = TOKEN, buttonLeft = false, twoLines = false) {
     if(!btButtonBox) {
         btButtonBox = document.querySelector('#gd5 .g2:nth-child(3)');
     }
     if(btButtonBox) {
-        boxA = btButtonBox.querySelector('a');
+        const boxA = btButtonBox.querySelector('a');
+        if(!boxA) return;
+        let btListBox = null;
+        let hideTimer;
+        let torrentListPromise;
+
+        const positionPopup = () => {
+            if(!btListBox || !btListBox.isConnected) return;
+            const anchorRect = btButtonBox.getBoundingClientRect();
+            const popupRect = btListBox.getBoundingClientRect();
+            const margin = 8;
+            let left = buttonLeft ? anchorRect.left : anchorRect.right - popupRect.width;
+            left = Math.max(margin, Math.min(left, window.innerWidth - popupRect.width - margin));
+
+            let top = anchorRect.bottom + margin;
+            if(top + popupRect.height > window.innerHeight - margin && anchorRect.top - popupRect.height - margin >= margin) {
+                top = anchorRect.top - popupRect.height - margin;
+            } else {
+                top = Math.min(top, Math.max(margin, window.innerHeight - popupRect.height - margin));
+            }
+
+            btListBox.style.left = `${left}px`;
+            btListBox.style.top = `${top}px`;
+        };
+
+        const closePopup = () => {
+            clearTimeout(hideTimer);
+            window.removeEventListener('scroll', positionPopup, true);
+            window.removeEventListener('resize', positionPopup);
+            if(activeTorrentPop && activeTorrentPop.element === btListBox) activeTorrentPop = null;
+            if(btListBox) btListBox.remove();
+            btListBox = null;
+        };
+
+        const scheduleClose = () => {
+            clearTimeout(hideTimer);
+            hideTimer = setTimeout(closePopup, 150);
+        };
+
         boxA.onmouseenter = async () => {
-            let btListBox = btButtonBox.querySelector('#btList');
-            btButtonBox.classList.add('btListShow');
-            if(!btListBox) {
-                btListBox = document.createElement("div");
-                btListBox.id = 'btList';
-                btButtonBox.appendChild(btListBox);
-                btListBox.innerHTML = SVG_LOADING_ICON;
-                try {
-                    const torents = await getTorrentList(gid, token);
-                    if(torents.length) {
-                        const achievement = (item, name) => item.achievements.has(name) ? 'quality' : '';
-                        let th = '';
-                        if(twoLines) {
-                            th = `
+            clearTimeout(hideTimer);
+            if(btListBox && btListBox.isConnected) {
+                positionPopup();
+                return;
+            }
+            if(activeTorrentPop) activeTorrentPop.close();
+
+            btListBox = document.createElement("div");
+            btListBox.id = 'btList';
+            btListBox.className = buttonLeft ? 'aria2helper-torrent-pop-list' : '';
+            btListBox.innerHTML = SVG_LOADING_ICON;
+            document.body.appendChild(btListBox);
+            btListBox.onmouseenter = () => clearTimeout(hideTimer);
+            btListBox.onmouseleave = scheduleClose;
+            window.addEventListener('scroll', positionPopup, true);
+            window.addEventListener('resize', positionPopup);
+            activeTorrentPop = {element: btListBox, close: closePopup};
+            positionPopup();
+
+            try {
+                if(!torrentListPromise) torrentListPromise = getTorrentList(gid, token);
+                const torents = await torrentListPromise;
+                if(!btListBox || !btListBox.isConnected) return;
+                if(torents.length) {
+                    const achievement = (item, name) => item.achievements.has(name) ? 'quality' : '';
+                    let th = '';
+                    if(twoLines) {
+                        th = `
                             <th>名称</th>
                             <th>体积</th>
                             <th>时间</th>
@@ -961,7 +1001,7 @@ async function torrentsPopDetail(btButtonBox, gid = GID, token = TOKEN, buttonLe
                         }
 
 
-                        btListBox.innerHTML = `<table>
+                    btListBox.innerHTML = `<table>
                         <tr>
                         ${th}
                         </tr>
@@ -998,50 +1038,54 @@ async function torrentsPopDetail(btButtonBox, gid = GID, token = TOKEN, buttonLe
                             }).join('')
                         }</table>`;
 
-                        btListBox.onclick = async (event) => {
-                            if(event.target.classList.contains("bt-download-button")) {
-                                const link = event.target.dataset.link;
-                                const gid = parseInt(event.target.dataset.gid, 10);
-                                if(event.target.dataset.loading === true) return;
-                                event.target.innerHTML = SVG_LOADING_ICON;
-                                event.target.dataset.loading = true;
-                                try {
-                                    const taskId = await ariaClient.addUri(getTorrentLink(link), gmc.get('ARIA2_DIR'));
-                                    Tool.setTaskId(gid, taskId);
-                                    event.target.innerHTML = "✔";
-                                    setTimeout(() => {
-                                        event.target.innerHTML = "🡇";
-                                    }, 2000);
-                                } catch (error) {
-                                    alert("一键下载失败:" + error.message);
-                                    event.target.innerHTML = "🡇";
-                                }
-                                event.target.dataset.loading = false;
+                    btListBox.onclick = async (event) => {
+                        const downloadButton = event.target.closest(".bt-download-button");
+                        if(downloadButton) {
+                            const link = downloadButton.dataset.link;
+                            const gid = parseInt(downloadButton.dataset.gid, 10);
+                            if(downloadButton.dataset.loading === 'true') return;
+                            downloadButton.innerHTML = SVG_LOADING_ICON;
+                            downloadButton.dataset.loading = 'true';
+                            try {
+                                const taskId = await ariaClient.addUri(getTorrentLink(link), gmc.get('ARIA2_DIR'));
+                                Tool.setTaskId(gid, taskId);
+                                downloadButton.innerHTML = "✔";
+                                setTimeout(() => {
+                                    downloadButton.innerHTML = "🡇";
+                                }, 2000);
+                            } catch (error) {
+                                alert("一键下载失败:" + error.message);
+                                downloadButton.innerHTML = "🡇";
                             }
-                            if(event.target.classList.contains("bt-copy-button") || event.target.parentNode.contains("bt-copy-button")) {
-                                const link = event.target.dataset.link;
-                                const magnet = torrentLink2magnet(link);
-                                if (magnet) {
-                                    GM_setClipboard(magnet);
-                                    event.target.innerHTML = "✔";
-                                    setTimeout(() => {
-                                        event.target.innerHTML = "✂";
-                                    }, 2000);
-                                }
-                            }
-
+                            downloadButton.dataset.loading = 'false';
                         }
-                    }else {
-                        btListBox.innerHTML = "没有可用种子"
+                        const copyButton = event.target.closest(".bt-copy-button");
+                        if(copyButton) {
+                            const link = copyButton.dataset.link;
+                            const magnet = torrentLink2magnet(link);
+                            if (magnet) {
+                                GM_setClipboard(magnet);
+                                copyButton.innerHTML = "✔";
+                                setTimeout(() => {
+                                    copyButton.innerHTML = "✂";
+                                }, 2000);
+                            }
+                        }
+
                     }
-                } catch (error) {
+                }else {
+                    btListBox.innerHTML = "没有可用种子"
+                }
+                positionPopup();
+            } catch (error) {
+                torrentListPromise = null;
+                if(btListBox && btListBox.isConnected) {
                     btListBox.innerHTML = error.message;
+                    positionPopup();
                 }
             }
         }
-        btButtonBox.onmouseleave = () => {
-            btButtonBox.classList.remove('btListShow');
-        }
+        boxA.onmouseleave = scheduleClose;
     }
 }
 
@@ -1080,6 +1124,9 @@ function getTorrentLink(link) {
 function init() {
     ariaClient = new AriaClientLite({rpc: gmc.get('ARIA2_RPC'), secret: gmc.get('ARIA2_SECRET'), id: ARIA2_CLIENT_ID});
     Tool.addStyle(STYLE);
+    if(gmc.get('USE_ONE_CLICK_DOWNLOAD') || gmc.get('USE_TORRENT_POP_LIST')) {
+        Tool.addStyle(ONE_CLICK_STYLE);
+    }
 
     const monitorTask = new MonitorTask();
     if(GID) {
@@ -1166,7 +1213,6 @@ function init() {
     monitorTask.start();
 
     if(gmc.get('USE_ONE_CLICK_DOWNLOAD')) {
-        Tool.addStyle(ONE_CLICK_STYLE);
         const trList = document.querySelectorAll(".itg tr, .itg .gl1t");
         if(trList && trList.length) {
             trList.forEach(tr => {
