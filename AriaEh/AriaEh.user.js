@@ -923,13 +923,14 @@ async function torrentsPopDetail(btButtonBox, gid = GID, token = TOKEN, buttonLe
 
         const positionPopup = () => {
             if(!btListBox || !btListBox.isConnected) return;
-            const anchorRect = btButtonBox.getBoundingClientRect();
+            const anchorRect = (buttonLeft ? btButtonBox : boxA).getBoundingClientRect();
             const popupRect = btListBox.getBoundingClientRect();
             const margin = 8;
-            let left = buttonLeft ? anchorRect.left : anchorRect.right - popupRect.width;
+            let left = anchorRect.right - popupRect.width;
+            if(buttonLeft) left = anchorRect.left;
             left = Math.max(margin, Math.min(left, window.innerWidth - popupRect.width - margin));
 
-            let top = anchorRect.bottom + margin;
+            let top = buttonLeft ? anchorRect.bottom + margin : anchorRect.bottom - 1;
             if(top + popupRect.height > window.innerHeight - margin && anchorRect.top - popupRect.height - margin >= margin) {
                 top = anchorRect.top - popupRect.height - margin;
             } else {
