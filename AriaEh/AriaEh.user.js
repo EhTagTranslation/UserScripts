@@ -1086,7 +1086,8 @@ async function torrentsPopDetail(btButtonBox, gid = GID, token = TOKEN, buttonLe
                 }
             }
         }
-        boxA.onmouseleave = scheduleClose;
+        btButtonBox.onmouseenter = () => clearTimeout(hideTimer);
+        btButtonBox.onmouseleave = scheduleClose;
     }
 }
 
